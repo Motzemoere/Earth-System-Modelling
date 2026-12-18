@@ -10,16 +10,16 @@ import matplotlib.pyplot as plt
 # ==========================
 def prepro(raw_data):
     """ Preprocess data for SWBM
-    Convert runoff, latent heat flux and surface net radiation to mm.
-    Convert time to date.
+    Convert surface net radiation and, if present, the observations
+    (runoff, soil moisture, latent heat flux) to mm. Convert time to date.
 
     :param raw_data: raw input data (pandas df):
          -snr: surface net radiation
          -tp: total precipitation
-         -ro: runoff
-         -sm: soil moisture at the surface
-         -le: latent heat flux
-    :return: pre-processed data (pandas df)
+         -ro: runoff (optional)
+         -sm: soil moisture at the surface (optional)
+         -le: latent heat flux (optional)
+    :return: pre-processed data (pandas df); sm, ro, le only if in raw_data
     """
 
     # Target unit is mm/day (1 mm of water on 1 m2 = 1 kg = 1 L).
@@ -27,10 +27,9 @@ def prepro(raw_data):
     # Model drivers (tp, snr) MUST be in mm/day: they are added to and
     # compared with soil moisture and c_s (both in mm).
     #
-    # Observations (sm, ro, le) are only used in model_correlation. Pearson
-    # correlation ignores multiplying by a constant, so for the correlation
-    # these conversions change nothing. They put the observations on the
-    # same scale as the model output, e.g. for plotting or comparing amounts.
+    # Observations (sm, ro, le) are not needed to run the model. Converting
+    # them puts them on the same scale as the model output, e.g. for
+    # plotting or comparing amounts.
     #
     # tp  [mm/day]   -> already in mm, no conversion.
     # snr [MJ/m2/day] -> / 2.26: as in the lecture, the factor lambda * rho_w
@@ -48,11 +47,14 @@ def prepro(raw_data):
             'lat': raw_data['latitude'],
             'long': raw_data['longitude'],
             'tp': raw_data['tp_[mm]'],
-            'sm': raw_data['sm_[m3/m3]'] * 1000,
-            'ro': raw_data['ro_[m]'] * 24000,
-            'le': raw_data['le_[W/m2]'] * (86400 / 2260000),
             'snr': raw_data['snr_[MJ/m2]'] * (1 / 2.26),
             }
+    if 'sm_[m3/m3]' in raw_data:
+        data['sm'] = raw_data['sm_[m3/m3]'] * 1000
+    if 'ro_[m]' in raw_data:
+        data['ro'] = raw_data['ro_[m]'] * 24000
+    if 'le_[W/m2]' in raw_data:
+        data['le'] = raw_data['le_[W/m2]'] * (86400 / 2260000)
     return pd.DataFrame(data)
 
 def et_fraction(b0, w_i, c_s, g):
@@ -71,7 +73,7 @@ def predict_sm(curr_moist, evapo, wrunoff, precip, rad):
 def predict_ts(data, config, n_days=None):
     """Run the SWBM for given time series
 
-    :param data: input data (pandas df) (time, tp, sm, ro, le, snr)
+    :param data: input data (pandas df) (time, tp, snr)
     :param config: parameters
                    - water holding capacity (c_s),
                    - maximum of ET function (b0),
@@ -114,37 +116,6 @@ def predict_ts(data, config, n_days=None):
 
     return moists, runoffs, ets
 
-def model_correlation(data, model_outputs, start=None, end=None):
-    """
-    Calculate correlation between observed data and model outputs,
-    optionally restricted to a timeframe.
-
-    :param data: pandas DataFrame with columns 'sm', 'ro', 'le' (observed)
-    :param model_outputs: tuple of numpy arrays (moists, runoffs, ets)
-    :param start: str or datetime, start date for analysis (optional)
-    :param end: str or datetime, end date for analysis (optional)
-    :return: dict with individual correlations and sum of correlations
-    """
-    moists, runoffs, ets = model_outputs
-
-    # Apply timeframe selection if provided
-    if start is not None or end is not None:
-        mask = (data['time'] >= pd.to_datetime(start) if start else True) & \
-               (data['time'] <= pd.to_datetime(end) if end else True)
-        data = data.loc[mask]
-        moists = moists[data.index]
-        runoffs = runoffs[data.index]
-        ets = ets[data.index]
-
-    # Compute correlations
-    corr_sm = np.corrcoef(data['sm'], moists)[0, 1]
-    corr_ro = np.corrcoef(data['ro'], runoffs)[0, 1]
-    corr_et = np.corrcoef(data['le'], ets)[0, 1]
-
-    corr_sum = corr_sm + corr_ro + corr_et
-
-    return {'sm': corr_sm, 'ro': corr_ro, 'et': corr_et, 'sum': corr_sum}
-
 # ==========================
 # Section 3: Main Execution
 # ==========================
@@ -167,10 +138,7 @@ config = {
 # Run the SWBM model
 moisture, runoff, et_flux = predict_ts(data_prepro, config)
 
-# Compute correlation over the whole timeseries
-corrs = model_correlation(data_prepro, (moisture, runoff, et_flux))
-print("Correlation between observed data and model outputs:\n")
-print(f"Soil Moisture (sm):    {corrs['sm']:.3f}")
-print(f"Runoff (ro):           {corrs['ro']:.3f}")
-print(f"Evapotranspiration (et): {corrs['et']:.3f}")
-print(f"\nSum of correlations:   {corrs['sum']:.3f}")
+# Mean model outputs over the whole timeseries
+print(f"Soil moisture:      {moisture.mean():.1f} mm")
+print(f"Runoff:             {runoff.mean():.2f} mm/day")
+print(f"Evapotranspiration: {et_flux.mean():.2f} mm/day")

@@ -4,26 +4,25 @@
 
 prepro <- function(raw_data) {
   #' Preprocess data for SWBM
-  #' Convert runoff, latent heat flux and surface net radiation to mm.
-  #' Convert time to date.
+  #' Convert surface net radiation and, if present, the observations
+  #' (runoff, soil moisture, latent heat flux) to mm. Convert time to date.
   #'
   #' @param raw_data raw input data (data.frame):
   #'   - snr: surface net radiation
   #'   - tp:  total precipitation
-  #'   - ro:  runoff
-  #'   - sm:  soil moisture at the surface
-  #'   - le:  latent heat flux
-  #' @return pre-processed data (data.frame)
+  #'   - ro:  runoff (optional)
+  #'   - sm:  soil moisture at the surface (optional)
+  #'   - le:  latent heat flux (optional)
+  #' @return pre-processed data (data.frame); sm, ro, le only if in raw_data
 
   # Target unit is mm/day (1 mm of water on 1 m2 = 1 kg = 1 L).
   #
   # Model drivers (tp, snr) MUST be in mm/day: they are added to and
   # compared with soil moisture and c_s (both in mm).
   #
-  # Observations (sm, ro, le) are only used in model_correlation. Pearson
-  # correlation ignores multiplying by a constant, so for the correlation
-  # these conversions change nothing. They put the observations on the
-  # same scale as the model output, e.g. for plotting or comparing amounts.
+  # Observations (sm, ro, le) are not needed to run the model. Converting
+  # them puts them on the same scale as the model output, e.g. for
+  # plotting or comparing amounts.
   #
   # tp  [mm/day]   -> already in mm, no conversion.
   # snr [MJ/m2/day] -> / 2.26: as in the lecture, the factor lambda * rho_w
@@ -37,16 +36,17 @@ prepro <- function(raw_data) {
   # ro  [m/hour, daily mean] -> * 24 h * 1000 mm/m = mm/day.
   # le  [W/m2 = J/s/m2]      -> * 86400 s/day / 2,260,000 J/kg = kg/m2/day = mm/day
   #                             (same 2.26 approximation as for snr).
-  data.frame(
+  data <- data.frame(
     time = as.POSIXct(raw_data$time),
     lat  = raw_data$latitude,
     long = raw_data$longitude,
     tp   = raw_data$`tp_[mm]`,
-    sm   = raw_data$`sm_[m3/m3]` * 1000,
-    ro   = raw_data$`ro_[m]`     * 24000,
-    le   = raw_data$`le_[W/m2]`  * (86400 / 2260000),
     snr  = raw_data$`snr_[MJ/m2]` * (1 / 2.26)
   )
+  if ("sm_[m3/m3]" %in% names(raw_data)) data$sm <- raw_data$`sm_[m3/m3]` * 1000
+  if ("ro_[m]"     %in% names(raw_data)) data$ro <- raw_data$`ro_[m]`     * 24000
+  if ("le_[W/m2]"  %in% names(raw_data)) data$le <- raw_data$`le_[W/m2]`  * (86400 / 2260000)
+  data
 }
 
 
@@ -74,7 +74,7 @@ predict_sm <- function(curr_moist, evapo, wrunoff, precip, rad) {
 predict_ts <- function(data, config, n_days = NULL) {
   #' Run the SWBM for a given time series.
   #'
-  #' @param data   input data (data.frame) with columns: time, tp, sm, ro, le, snr
+  #' @param data   input data (data.frame) with columns: time, tp, snr
   #' @param config named list of parameters:
   #'               - c_s: water holding capacity (mm)
   #'               - b0:  maximum of ET function
@@ -126,45 +126,6 @@ predict_ts <- function(data, config, n_days = NULL) {
 }
 
 
-model_correlation <- function(data, model_outputs, start = NULL, end = NULL) {
-  #' Calculate correlation between observed data and model outputs,
-  #' optionally restricted to a timeframe.
-  #'
-  #' @param data          data.frame with observed columns: sm, ro, le
-  #' @param model_outputs list with moists, runoffs, ets (numeric vectors)
-  #' @param start         start date for analysis (optional, character or POSIXct)
-  #' @param end           end date for analysis (optional, character or POSIXct)
-  #' @return named list with individual correlations and their sum
-
-  moists  <- model_outputs$moists
-  runoffs <- model_outputs$runoffs
-  ets     <- model_outputs$ets
-
-  # Apply timeframe selection if provided
-  if (!is.null(start) || !is.null(end)) {
-    mask <- rep(TRUE, nrow(data))
-    if (!is.null(start)) mask <- mask & (data$time >= as.POSIXct(start))
-    if (!is.null(end))   mask <- mask & (data$time <= as.POSIXct(end))
-
-    data    <- data[mask, ]
-    moists  <- moists[mask]
-    runoffs <- runoffs[mask]
-    ets     <- ets[mask]
-  }
-
-  # Compute correlations between observed and modelled variables
-  corr_sm <- cor(data$sm, moists)
-  corr_ro <- cor(data$ro, runoffs)
-  corr_et <- cor(data$le, ets)
-
-  list(
-    sm  = corr_sm,
-    ro  = corr_ro,
-    et  = corr_et,
-    sum = corr_sm + corr_ro + corr_et
-  )
-}
-
 # ==========================
 # Section 2: Main Execution
 # ==========================
@@ -187,11 +148,10 @@ config <- list(
 # Run the SWBM model
 outputs <- predict_ts(data_prepro, config)
 
-# Compute correlation over the whole timeseries
-corrs <- model_correlation(data_prepro, outputs)
-
-cat("Correlation between observed data and model outputs:\n\n")
-cat(sprintf("Soil Moisture (sm):      %.3f\n", corrs$sm))
-cat(sprintf("Runoff (ro):             %.3f\n", corrs$ro))
-cat(sprintf("Evapotranspiration (et): %.3f\n", corrs$et))
-cat(sprintf("\nSum of correlations:     %.3f\n", corrs$sum))
+# Mean model outputs over the whole timeseries
+cat(sprintf("Soil moisture:      %.1f mm
+",     mean(outputs$moists)))
+cat(sprintf("Runoff:             %.2f mm/day
+", mean(outputs$runoffs)))
+cat(sprintf("Evapotranspiration: %.2f mm/day
+", mean(outputs$ets)))

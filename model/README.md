@@ -21,7 +21,6 @@ Both scripts load the data directly from GitHub via `DATA_URL`, so they also run
 - 🧹 Preprocessing of input data for the water balance model
 - 💧 Simulation of **soil moisture**, **runoff**, and **evapotranspiration**
 - ⏱ Easy-to-run time series simulations
-- 📊 Correlation analysis between model output and observed data
 
 ---
 ## Input Data
@@ -36,7 +35,7 @@ The model requires an input CSV file with the following variables:
 
 ☀️ snr_[MJ/m2]: Surface net radiation
 
-Optional: (used for correlation with observations):
+Optional observations (converted by prepro if present, not needed to run the model):
 
 🌱 sm_[m3/m3]: Soil moisture
 
@@ -75,7 +74,7 @@ Each box is a function; `predict_ts` calls the three inner functions once per da
 ```mermaid
 flowchart TD
     csv[("Input CSV<br/>e.g. Data_swbm_Germany.csv")] --> prepro
-    prepro["<b>prepro</b><br/>unit conversion to mm<br/>tp, snr, sm, ro, le"] --> predict_ts
+    prepro["<b>prepro</b><br/>unit conversion to mm<br/>tp, snr (+ sm, ro, le if present)"] --> predict_ts
     config[/"<b>config</b><br/>c_s, a, g, b0"/] --> predict_ts
 
     subgraph predict_ts["<b>predict_ts</b> — loop over days, start: W = 0.9 · c_s"]
@@ -88,8 +87,6 @@ flowchart TD
     end
 
     predict_ts --> out[/"model output<br/>soil moisture, runoff Q, ET"/]
-    out --> model_correlation["<b>model_correlation</b><br/>correlation with observed sm, ro, le"]
-    prepro -. observations .-> model_correlation
 ```
 
 Daily water balance, with precipitation $P$ and net radiation $R_n$ (both in mm):
